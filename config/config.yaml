@@ -1,0 +1,48 @@
+# =============================================================================
+# KAZA water encoder: full-year Sentinel-2 + Sentinel-1 series -> 24-d embedding
+# See docs/encoder_plan.md for the reasoning behind each default.
+# =============================================================================
+
+# Inputs: the point tables written by DATA610_KAZA_water_dataset_creator.
+# Relative paths are relative to this repo's root.
+data:
+  samples_dir: ../DATA610_KAZA_water_dataset_creator/data/samples/kaza_full_2021
+  # Channels per month, in this order. Columns are m01_B2 ... m12_VH.
+  bands: [B2, B3, B4, B5, B6, B7, B8, B8A, B11, B12, VV, VH]
+  n_months: 12
+
+# One spatial split shared by the encoder AND the MLP comparison.
+# Grouped by block_id (5 km blocks from points.parquet) so neighbouring pixels
+# never straddle train and test.
+splits:
+  path: data/splits.parquet
+  fractions: {train: 0.70, val: 0.15, test: 0.15}
+  seed: 42
+
+model:
+  embed_dim: 24          # = feature count of twodate.parquet (checked at export)
+  hidden: 256            # width of the two hidden layers in encoder and decoder
+  dropout: 0.1
+
+train:
+  seed: 42
+  device: auto           # auto -> mps / cuda / cpu
+  epochs: 600            # val loss was still falling at 200 (~0.3 s/epoch on MPS)
+  batch_size: 512
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  patience: 20           # early stop on val masked-reconstruction loss
+  masking:
+    month_drop_max: 3    # hide 0..N observed months per pixel and reconstruct them
+    element_mask_frac: 0.15
+
+# AlphaEarth 64 -> 24 autoencoder (scripts/06_train_alphaearth_encoder.py), so all
+# three input sets reach the MLP at 24-d. Same training code and settings as above,
+# except: no months to hide (one 64-value vector per pixel) and a narrower network.
+alphaearth_encoder:
+  hidden: 128
+  element_mask_frac: 0.15  # hide 15% of the 64 values; reconstruct all 64
+
+outputs:
+  run_dir: runs                                         # checkpoints + logs
+  embeddings_dir: data/embeddings/kaza_full_2021     # encoder.parquet (+ .json)
